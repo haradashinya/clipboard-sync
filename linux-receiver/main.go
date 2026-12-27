@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 )
 
 const (
-	port     = "8765"           // Mac -> Linux 受信ポート
 	maxBytes = 50 * 1024 * 1024 // 50 MB
 	// Klipper のシグナルが使えないときだけ使うポーリング間隔。
 	// wl-paste はフォーカスを奪うので短くしすぎないこと。
@@ -28,6 +26,12 @@ const (
 var (
 	macHost = getEnv("CLIPBOARD_SYNC_MAC_HOST", "")
 	macPort = getEnv("CLIPBOARD_SYNC_MAC_PORT", "8766")
+
+	androidHost = getEnv("CLIPBOARD_SYNC_ANDROID_HOST", "")
+	androidPort = getEnv("CLIPBOARD_SYNC_ANDROID_PORT", "8767")
+
+	// Mac / Android からの受信ポート
+	listenPort = getEnv("CLIPBOARD_SYNC_LISTEN_PORT", "8765")
 )
 
 func getEnv(key, fallback string) string {
@@ -113,10 +117,16 @@ func handleClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Mac 側はこのヘッダを付けないので、無ければ Mac とみなす
+	origin := r.Header.Get(originHeader)
+	if origin == "" {
+		origin = "mac"
+	}
+
 	contentType := r.Header.Get("Content-Type")
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
 	if err != nil {
-		http.Error(w, "read error", http.StatusInternalServerError)
+		http.Error(w, "read error", http.StatusBadRequest)
 		log.Printf("read error: %v", err)
 		return
 	}
@@ -124,29 +134,8 @@ func handleClipboard(w http.ResponseWriter, r *http.Request) {
 
 	var cmd *exec.Cmd
 	if strings.HasPrefix(contentType, "image/png") {
-		// 画像をファイルに保存してファイルパスをクリップボードにセット
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			http.Error(w, "homedir error", http.StatusInternalServerError)
-			log.Printf("homedir error: %v", err)
-			return
-		}
-		dir := filepath.Join(homeDir, "Pictures", "clipboard-sync")
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			http.Error(w, "mkdir error", http.StatusInternalServerError)
-			log.Printf("mkdir error: %v", err)
-			return
-		}
-		filename := fmt.Sprintf("clipboard-%s.png", time.Now().Format("2006-01-02-150405"))
-		filePath := filepath.Join(dir, filename)
-		if err := os.WriteFile(filePath, body, 0644); err != nil {
-			http.Error(w, "write error", http.StatusInternalServerError)
-			log.Printf("write error: %v", err)
-			return
-		}
-		log.Printf("received image (%d bytes) -> %s", len(body), filePath)
-		cmd = exec.Command("wl-copy")
-		cmd.Stdin = bytes.NewReader([]byte(filePath))
+		log.Printf("received image (%d bytes)", len(body))
+		cmd = exec.Command("wl-copy", "--type", "image/png")
 	} else {
 		cmd = exec.Command("wl-copy")
 		preview := string(body)
@@ -154,22 +143,26 @@ func handleClipboard(w http.ResponseWriter, r *http.Request) {
 			preview = preview[:80] + "..."
 		}
 		log.Printf("received text: %q", preview)
-		cmd.Stdin = bytes.NewReader(body)
 	}
 
+	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stderr = os.Stderr
 
+	// セットした直後に変更シグナルが来るので、必ず先に記録しておく
+	markApplied(body)
 	if err := startWlCopy(cmd); err != nil {
 		http.Error(w, "wl-copy error", http.StatusInternalServerError)
 		log.Printf("wl-copy error: %v", err)
 		return
 	}
 
-	markApplied(body)
 	w.WriteHeader(http.StatusOK)
+
+	// 送信元以外の端末へ中継する
+	broadcast(origin, contentType, body)
 }
 
-// MARK: - Linux -> Mac 送信
+// MARK: - Linux のクリップボードの監視
 
 func readClipboard() (contentType string, data []byte, err error) {
 	typesOut, err := exec.Command("wl-paste", "--list-types").Output()
@@ -215,32 +208,11 @@ func pickTextType(types map[string]bool) string {
 	return ""
 }
 
-func forwardToMac(client *http.Client, endpoint, contentType string, data []byte) error {
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", contentType)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
-	}
-	return nil
-}
-
 func pollAndForward() {
-	if macHost == "" {
-		log.Printf("CLIPBOARD_SYNC_MAC_HOST is not set. Linux -> Mac sync is disabled.")
+	if len(peers) == 0 {
+		log.Printf("no peer is configured. sending from Linux is disabled.")
 		return
 	}
-	endpoint := fmt.Sprintf("http://%s:%s/clipboard", macHost, macPort)
-	client := &http.Client{Timeout: 5 * time.Second}
-	log.Printf("Linux -> Mac sync enabled. target=%s", endpoint)
 
 	var lastSeenHash [32]byte
 	hasLastSeen := false
@@ -268,15 +240,11 @@ func pollAndForward() {
 		hasLastSeen = true
 
 		if isLastApplied(data) {
-			// Mac から受信した内容がそのまま返ってきただけ（エコー）
+			// 他の端末から受信した内容がそのまま返ってきただけ（エコー）
 			continue
 		}
 
-		if err := forwardToMac(client, endpoint, contentType, data); err != nil {
-			log.Printf("forward to mac failed: %v", err)
-			continue
-		}
-		log.Printf("forwarded clipboard to mac (%d bytes, %s)", len(data), contentType)
+		broadcast("linux", contentType, data)
 	}
 }
 
@@ -322,8 +290,17 @@ func clipboardChanges() <-chan struct{} {
 
 func main() {
 	http.HandleFunc("/clipboard", handleClipboard)
-	addr := ":" + port
+	addr := ":" + listenPort
 	log.Printf("clipboard-receiver listening on %s", addr)
+
+	if macHost != "" {
+		// Mac は従来どおり 1 回だけ送る
+		peers = append(peers, newPeer("mac", macHost, macPort, 0))
+	}
+	if androidHost != "" {
+		// スマホは画面が消えていると届かないことがあるので、しばらく再送する
+		peers = append(peers, newPeer("android", androidHost, androidPort, 2*time.Minute))
+	}
 
 	go pollAndForward()
 

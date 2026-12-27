@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Clipboard Sync</string>
+    <string name="service_description">コピーしたテキストと画像を、自分の PC と同期します。画面の内容は読み取りません。</string>
+</resources>

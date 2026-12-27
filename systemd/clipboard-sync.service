@@ -15,6 +15,10 @@ Environment=WAYLAND_DISPLAY=wayland-0
 Environment=CLIPBOARD_SYNC_MAC_HOST=100.81.202.96
 Environment=CLIPBOARD_SYNC_MAC_PORT=8766
 
+# Android にも送る場合に設定（スマホの Tailscale IP）
+# Environment=CLIPBOARD_SYNC_ANDROID_HOST=YOUR_ANDROID_TAILSCALE_IP
+# Environment=CLIPBOARD_SYNC_ANDROID_PORT=8767
+
 StandardOutput=journal
 StandardError=journal
 
