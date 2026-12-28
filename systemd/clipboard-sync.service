@@ -12,8 +12,8 @@ RestartSec=5
 Environment=WAYLAND_DISPLAY=wayland-0
 
 # Linux -> Mac 方向の送信を有効にする場合に設定（Mac の Tailscale IP）
-Environment=CLIPBOARD_SYNC_MAC_HOST=100.81.202.96
-Environment=CLIPBOARD_SYNC_MAC_PORT=8766
+# Environment=CLIPBOARD_SYNC_MAC_HOST=YOUR_MAC_TAILSCALE_IP
+# Environment=CLIPBOARD_SYNC_MAC_PORT=8766
 
 # Android にも送る場合に設定（スマホの Tailscale IP）
 # Environment=CLIPBOARD_SYNC_ANDROID_HOST=YOUR_ANDROID_TAILSCALE_IP

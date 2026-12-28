@@ -289,7 +289,7 @@ func clipboardChanges() <-chan struct{} {
 }
 
 func main() {
-	http.HandleFunc("/clipboard", handleClipboard)
+	http.HandleFunc("/clipboard", tailscaleOnly(handleClipboard))
 	addr := ":" + listenPort
 	log.Printf("clipboard-receiver listening on %s", addr)
 

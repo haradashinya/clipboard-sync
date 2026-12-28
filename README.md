@@ -3,7 +3,7 @@
 Mac・Linux（Wayland）・Android の間で、コピーした内容（テキスト・画像）を Tailscale 経由で双方向に自動同期するツール。
 
 - **方向**: Mac ⇔ Linux ⇔ Android の双方向（Linux が中継する）
-- **ネットワーク**: Tailscale（追加の認証・暗号化設定は不要）
+- **ネットワーク**: Tailscale（追加の認証・暗号化設定は不要）。Linux と Android は Tailscale の外からの接続を受け付けない
 - **対応コンテンツ**: テキスト、画像（画像のまま貼り付けられる。PNG 以外は PNG に変換して送る）
 
 ## 構成
@@ -248,6 +248,7 @@ systemd service の `Environment=` 行で設定します。
 - Linux 側で `systemctl --user status clipboard-sync` を確認
 - Tailscale の接続状態を確認（`tailscale status`）
 - Linux のファイアウォールでポート 8765 が開いているか確認
+- `rejected connection from ...` がログに出ていたら、送信先が LAN の IP になっている。Tailscale の IP に直す
 
 **Linux → Mac の送信が届かない**
 - Mac 側で `tail -f /tmp/clipboard-sync.err` に `[clipboard-receiver] listening on port 8766` が出ているか確認
