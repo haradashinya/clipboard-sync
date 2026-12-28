@@ -25,6 +25,8 @@ class SyncService : AccessibilityService() {
         @Volatile var running = false
         private const val SYSTEM_UI = "com.android.systemui"
         private const val READ_DELAY_MS = 150L
+        private const val RECHECK_MS = 7_000L
+        private const val MAX_AGE_MS = 10_000L
         private const val FOCUS_TIMEOUT_MS = 1_000L
     }
 
@@ -61,11 +63,21 @@ class SyncService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType != AccessibilityEvent.TYPE_ANNOUNCEMENT) return
-        val texts = copiedTexts()
-        if (texts.isNotEmpty() && event.text.none { it.toString() in texts }) return
+        if (!isCopy(event)) return
         main.removeCallbacks(read)
         main.postDelayed(read, READ_DELAY_MS)
+    }
+
+    private fun isCopy(event: AccessibilityEvent): Boolean = when (event.eventType) {
+        // Android 16 の途中までは、コピーのたびに読み上げ用の文言が届く
+        AccessibilityEvent.TYPE_ANNOUNCEMENT -> {
+            val texts = copiedTexts()
+            texts.isEmpty() || event.text.any { it.toString() in texts }
+        }
+        // それ以降は、コピーの表示が新しく開いたことしか分からない。
+        // 通知パネルなど別の表示のこともあるので、読んだあとに時刻で見分ける
+        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> event.className == "android.widget.FrameLayout"
+        else -> false
     }
 
     /** 「テキストをコピーしました」などの、いまの言語でのシステムの文言。取れなければ空。 */
@@ -99,7 +111,12 @@ class SyncService : AccessibilityService() {
         )
         reader = view
         getSystemService(WindowManager::class.java).addView(view, params)
-        main.postDelayed({ if (reader === view) closeReader() }, FOCUS_TIMEOUT_MS)
+        main.postDelayed({
+            if (reader === view) {
+                Log.w(TAG, "could not get focus")
+                closeReader()
+            }
+        }, FOCUS_TIMEOUT_MS)
     }
 
     private fun closeReader() {
@@ -113,6 +130,10 @@ class SyncService : AccessibilityService() {
         val timestamp = manager.primaryClipDescription?.timestamp ?: return
         if (timestamp == lastTimestamp) return
         lastTimestamp = timestamp
+        // コピー以外の表示に反応したとき、前からある古い内容を送らない
+        if (System.currentTimeMillis() - timestamp > MAX_AGE_MS) return
+        // 表示が残っている間に続けてコピーされても合図が来ないので、消えた頃にもう一度見る
+        main.postDelayed(read, RECHECK_MS)
         manager.primaryClip?.let(::send)
     }
 
