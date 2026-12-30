@@ -14,7 +14,9 @@ const val MAX_BYTES = 50 * 1024 * 1024
 const val TYPE_PNG = "image/png"
 const val TYPE_TEXT = "text/plain; charset=utf-8"
 
-class Clip(val type: String, val data: ByteArray)
+class Clip(val type: String, val data: ByteArray) {
+    fun describe() = if (type == TYPE_PNG) "画像 ${data.size / 1024} KB" else "テキスト"
+}
 
 /** PC から受け取ったものに付ける印。これが付いていれば送り返さない。 */
 private const val LABEL = "clipboard-sync"

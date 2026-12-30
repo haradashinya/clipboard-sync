@@ -1,8 +1,12 @@
 package com.haradashinya.clipboardsync
 
 import android.annotation.SuppressLint
+import android.Manifest
 import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -23,7 +27,7 @@ class MainActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             state.text = buildString {
-                appendLine(if (SyncService.running) "● 動作中" else "○ 停止中（2 を設定してください）")
+                appendLine(if (SyncService.running) "● 動作中" else "○ 停止中")
                 append(SyncService.status)
             }
             handler.postDelayed(this, 500)
@@ -62,10 +66,10 @@ class MainActivity : Activity() {
             }
         })
 
-        label("2. ユーザー補助で Clipboard Sync をオンにする")
+        label("2. クイック設定に「PC へ送信」を追加する")
         column.addView(Button(this).apply {
-            text = "設定を開く"
-            setOnClickListener { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            text = "タイルを追加"
+            setOnClickListener { addTile() }
         })
 
         label("3. 電池の最適化から外す（画面を消していても受け取るため）")
@@ -85,6 +89,17 @@ class MainActivity : Activity() {
             fitsSystemWindows = true
             addView(column)
         })
+        // 許可しなくても同期は動く。常駐の通知が出ないだけ
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    }
+
+    private fun addTile() {
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(this, SendTile::class.java),
+            getString(R.string.send_label),
+            Icon.createWithResource(this, R.drawable.ic_send),
+            mainExecutor,
+        ) {}
     }
 
     @SuppressLint("BatteryLife")
@@ -100,6 +115,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        SyncService.start(this)
         handler.post(refresh)
     }
 

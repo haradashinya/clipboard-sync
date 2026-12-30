@@ -1,6 +1,6 @@
 # clipboard-sync
 
-Mac・Linux（Wayland）・Android の間で、コピーした内容（テキスト・画像）を Tailscale 経由で双方向に自動同期するツール。
+Mac・Linux（Wayland）・Android の間で、コピーした内容（テキスト・画像）を Tailscale 経由で双方向に同期するツール。Android からの送信だけはワンタップで、ほかは自動。
 
 - **方向**: Mac ⇔ Linux ⇔ Android の双方向（Linux が中継する）
 - **ネットワーク**: Tailscale（追加の認証・暗号化設定は不要）。Linux と Android は Tailscale の外からの接続を受け付けない
@@ -32,7 +32,7 @@ Linux -> Mac:
       → NSPasteboard にセット
 
 Android -> Linux（-> Mac）:
-  [Android] コピー時に出るシステムの表示を検知し、クリップボードを読む
+  [Android] クイック設定のタイル・通知・共有メニューから「PC へ送信」をタップ
     → HTTP POST（テキスト or PNG バイナリ）→ [Linux:8765]
       → wl-copy でセットし、Mac にも中継
 
@@ -158,11 +158,12 @@ APK は `android/app/build/outputs/apk/debug/app-debug.apk` にできる。
 **3. アプリを開いて、上から順に設定**
 
 1. Linux の Tailscale IP を入れて「保存」（ポートを変えた場合は `IP:ポート`）
-2. 「設定を開く」→ ユーザー補助で Clipboard Sync をオン
+2. 「タイルを追加」→ クイック設定に「PC へ送信」を追加
 3. 「許可する」→ 電池の最適化から外す。通信は Tailscale を通るので、Tailscale アプリも
    「アプリのバッテリー使用量」で「制限なし」にしておくとよい
 
-「● 動作中」と出れば準備完了。
+「● 動作中」と出れば準備完了。通知の許可を求められたら許可する（断っても同期は動く）。
+USB デバッグとワイヤレス デバッグは、インストールが済んだらオフにしてよい。
 
 **4. Linux 側に Android の送信先を設定**
 
@@ -177,12 +178,10 @@ systemctl --user daemon-reload && systemctl --user restart clipboard-sync
 
 #### 仕組みと制限
 
-- Android 10 以降、裏にいるアプリはクリップボードを読めない。そこでユーザー補助サービスがコピー時の
-  システムの表示を検知し、見えない 1px の窓を一瞬だけ開いてフォーカスを得て読む。画面の内容は読み取らない
-- 検知の合図は Android の版で違う。Android 16 の 36.0 では読み上げ用の「コピーしました」が届くが、
-  36.1 では届かないため、コピー表示の窓が開いたことを合図にしている
-- 36.1 では、コピー表示が残っている間に続けてコピーしても合図が来ない。約 7 秒後に読み直して拾うので、
-  その分遅れることがある
+- Android 10 以降、裏にいるアプリはクリップボードを読めない。そのため Android からの送信は自動ではなく、
+  タップしたときに見えない画面を一瞬だけ前面に出して読む
+- 以前はユーザー補助サービスでコピーを検知していたが、オンにしていると PayPay が使えなくなるためやめた
+- 受信は常駐サービスで待ち受けるので、常駐の通知が出る。端末の再起動後も自動で始まる
 - 「秘密」の印（`EXTRA_IS_SENSITIVE`）が付いた内容は送らない。印を付けるかどうかはコピー元のアプリによる
 - 画像以外のファイルは対象外。画像は PNG に変換したあとで 50 MB まで
 - 受信は、設定した Linux の IP からだけ受け付ける
@@ -191,7 +190,8 @@ systemctl --user daemon-reload && systemctl --user restart clipboard-sync
 
 ## 使い方
 
-登録後は自動的に起動します。どれかの端末でテキストや画像をコピーすると、ほかの端末のクリップボードに自動で反映されます。
+登録後は自動的に起動します。Mac か Linux でテキストや画像をコピーすると、ほかの端末のクリップボードに自動で反映されます。
+Android から送るときは、コピーしたあとにクイック設定のタイル「PC へ送信」をタップします（常駐通知を開いて出るボタンでも可）。共有メニューからも送れます。
 大きな写真は、変換と転送に少し時間がかかります。
 
 ### 一時停止
@@ -258,17 +258,10 @@ systemd service の `Environment=` 行で設定します。
   ビルドしたバイナリへの受信接続がブロックされていないか確認
 - Linux 側で `journalctl --user -u clipboard-sync -f` を見て `forward to mac failed` が出ていないか確認
 
-**Android のユーザー補助で「アクセスが拒否されました」と出る**
-- ブラウザなどから入れた APK にかかる「制限付き設定」が原因。adb で解除してから、もう一度オンにする
-  ```bash
-  adb shell appops set com.haradashinya.clipboardsync ACCESS_RESTRICTED_SETTINGS allow
-  ```
-- アプリ情報の右上 ⋮ に「制限付き設定を許可」が出る場合は、そこからでも解除できる
-
 **Android → Linux の送信が届かない**
 - アプリに「● 動作中」と出ているか、その下の行にエラーが出ていないか確認
-- `adb logcat -s ClipboardSync` を見ながらコピーする。`sent` が出れば送信できている。何も出なければコピーを
-  検知できていない（Android の更新で合図が変わった可能性がある）
+- `adb logcat -s ClipboardSync` を見ながら「PC へ送信」をタップする。`sent` が出れば送信できている。失敗したときは
+  `send failed` と理由が出る
 
 **Linux → Android の送信が届かない**
 - Android の Tailscale がオンか、`CLIPBOARD_SYNC_ANDROID_HOST` が正しいか確認

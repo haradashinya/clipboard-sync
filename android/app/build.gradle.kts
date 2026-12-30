@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.haradashinya.clipboardsync"
-        minSdk = 33 // コピーの検知に Android 13 以降のコピー表示を使う
+        minSdk = 33 // タイル追加の確認画面に Android 13 以降の API を使う
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
